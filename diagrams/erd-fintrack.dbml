@@ -1,0 +1,156 @@
+
+
+// Use DBML to define your database structure
+// Docs: https://dbml.dbdiagram.io/docs
+
+Table users {
+  id uuid [pk]
+  email varchar [unique, not null]
+  password_hash varchar [note: 'Nullable nếu chỉ dùng Google']
+  email_verified_at timestamptz [note: 'Nullable - thời điểm xác minh email']
+  full_name varchar [not null]
+  avatar_url varchar [note: 'Nullable - đường dẫn ảnh đại diện']
+  role varchar [not null, note: 'user | admin']
+  cycle_start_day int [not null, default: 1, note: 'Giá trị từ 1 đến 28']
+  default_warn_percent int [not null, default: 80]
+  theme varchar [not null, default: 'light', note: 'light | dark']
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null]
+}
+
+Table auth_identities {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  provider varchar [not null, note: 'google']
+  provider_user_id varchar [not null, note: 'sub từ Google']
+  provider_email varchar
+  created_at timestamptz [not null]
+}
+
+Table user_sessions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  refresh_token_hash varchar [unique, not null]
+  device_info varchar [note: 'Nullable - thông tin thiết bị/trình duyệt']
+  expires_at timestamptz [not null]
+  revoked_at timestamptz [note: 'Nullable - thời điểm thu hồi/đăng xuất']
+  created_at timestamptz [not null]
+}
+
+Table auth_tokens {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  purpose varchar [not null, note: 'verify_email | reset_password']
+  token_hash varchar [unique, not null]
+  expires_at timestamptz [not null]
+  used_at timestamptz [note: 'Nullable - thời điểm token đã được sử dụng']
+  revoked_at timestamptz [note: 'Nullable - thời điểm token bị thu hồi']
+}
+
+Table wallets {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  name varchar [not null]
+  type varchar [not null, note: 'cash | bank | ewallet | savings']
+  bank_code varchar [note: 'Nullable - VCB, MB, ACB...']
+  account_number varchar [note: 'Nullable - dùng để map webhook']
+  connection_ref varchar [note: 'Nullable - định danh kết nối ngân hàng']
+  bank_verified_at timestamptz [note: 'Nullable - thời điểm xác minh liên kết']
+  bank_revoked_at timestamptz [note: 'Nullable - thời điểm hủy liên kết']
+  opening_balance bigint [not null, default: 0]
+  current_balance bigint [not null, default: 0, note: 'VND nguyên']
+  is_archived boolean [not null, default: false]
+  created_at timestamptz [not null]
+}
+
+Table categories {
+  id uuid [pk]
+  user_id uuid [ref: > users.id, note: 'NULL = danh mục mặc định hệ thống']
+  parent_id uuid [ref: > categories.id, note: 'NULL = danh mục cha']
+  name varchar [not null]
+  type varchar [not null, note: 'income | expense']
+  icon varchar
+  color varchar
+  is_archived boolean [not null, default: false]
+}
+
+Table transactions {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  wallet_id uuid [not null, ref: > wallets.id]
+  to_wallet_id uuid [ref: > wallets.id, note: 'Nullable - chỉ dùng khi type = transfer']
+  category_id uuid [ref: > categories.id, note: 'Nullable khi transfer hoặc pending']
+  suggested_category_id uuid [ref: > categories.id, note: 'Nullable - danh mục gợi ý theo từ khóa']
+  type varchar [not null, note: 'income | expense | transfer']
+  amount bigint [not null, note: 'Số tiền > 0 (VND nguyên)']
+  status varchar [not null, default: 'confirmed', note: 'confirmed | pending']
+  source varchar [not null, default: 'manual', note: 'manual | webhook | csv']
+  external_ref varchar [note: 'Nullable - mã tham chiếu từ nguồn ngoài']
+  occurred_at date [not null]
+  note text
+  created_at timestamptz [not null]
+}
+
+Table budgets {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  category_id uuid [ref: > categories.id, note: 'Nullable = ngân sách tổng chi cả chu kỳ']
+  month int [not null, note: 'Giá trị từ 1 đến 12']
+  year int [not null]
+  limit_amount bigint [not null, note: 'Hạn mức > 0 (VND nguyên)']
+  warn_percent int [not null, note: 'Giá trị 1-99, lấy từ users.default_warn_percent khi tạo']
+}
+
+Table category_rules {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  keyword varchar [not null, note: 'vd: COM TRUA, GRAB, SHOPEE']
+  category_id uuid [not null, ref: > categories.id]
+  priority int [not null, default: 0, note: 'Số càng cao/nhỏ ưu tiên trước tùy quy ước backend']
+  is_active boolean [not null, default: true]
+}
+
+Table notifications {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  type varchar [not null, note: 'budget_warn | budget_exceeded | budget_pace | webhook_pending']
+  title varchar [not null]
+  message text [not null]
+  dedup_key varchar [not null, note: 'Mã chống lặp thông báo']
+  is_read boolean [not null, default: false]
+  created_at timestamptz [not null]
+}
+
+Table webhook_logs {
+  id uuid [pk]
+  wallet_id uuid [ref: > wallets.id, note: 'Nullable nếu chưa map STK']
+  transaction_id uuid [ref: > transactions.id, note: 'Nullable - giữ log khi xóa giao dịch']
+  original_transaction_id uuid [note: 'Nullable - ID dòng giao dịch ban đầu']
+  provider varchar [not null, note: 'mock | sepay | casso']
+  event_scope varchar [not null, note: 'global hoặc định danh kết nối']
+  external_ref varchar [not null, note: 'Mã từng biến động']
+  event_at timestamptz [note: 'Nullable nếu chỉ có ngày']
+  raw_payload jsonb [not null]
+  status varchar [not null, note: 'processed | ignored | failed']
+  error_message text [note: 'Nullable']
+  received_at timestamptz [not null]
+}
+
+Table manual_requests {
+  id uuid [pk]
+  user_id uuid [not null, ref: > users.id]
+  request_id uuid [not null, note: 'Mã cho một lần bấm Lưu']
+  request_fingerprint varchar [not null, note: 'Đường dẫn và nội dung chuẩn hóa']
+  transaction_id uuid [unique, ref: > transactions.id, note: 'Nullable sau khi xóa giao dịch']
+  result jsonb [not null, note: 'Kết quả tạo ban đầu']
+  created_at timestamptz [not null]
+}
+
+Table ingest_keys {
+  id uuid [pk]
+  wallet_id uuid [not null, ref: > wallets.id]
+  transaction_id uuid [ref: > transactions.id, note: 'Nullable sau khi xóa giao dịch']
+  key_type varchar [not null, note: 'bank_event | file_row']
+  key_value varchar [not null, note: 'Mã có phạm vi hoặc tệp và dòng']
+  created_at timestamptz [not null]
+}
